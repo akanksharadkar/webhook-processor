@@ -1,0 +1,65 @@
+x-backend: &backend
+  build: ./backend
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+  environment: &backend-env
+    DATABASE_URL: postgres://postgres:postgres@postgres:5432/webhooks
+    MAX_ATTEMPTS: "5"          # attempts per retry budget (initial run, and again after each manual retry)
+    LEASE_SECONDS: "15"        # a claim not heartbeated for this long is considered dead
+    BACKOFF_BASE_MS: "1000"    # delay = base * 2^(attempt-1), capped, with jitter
+    BACKOFF_MAX_MS: "30000"
+    POLL_MS: "500"
+    WORKER_CONCURRENCY: "2"    # claim loops per worker container
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: webhooks
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d webhooks"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *backend
+    command: ["node", "dist/main.js"]
+    environment:
+      <<: *backend-env
+      PORT: "3000"
+      PG_POOL_SIZE: "20"
+    ports: ["3001:3000"]
+
+  worker-1:
+    <<: *backend
+    command: ["node", "dist/worker.js"]
+  worker-2:
+    <<: *backend
+    command: ["node", "dist/worker.js"]
+  worker-3:
+    <<: *backend
+    command: ["node", "dist/worker.js"]
+
+  web:
+    build: ./frontend
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+  # docker compose --profile test run --rm tests
+  tests:
+    profiles: ["test"]
+    build: { context: ./backend, dockerfile: Dockerfile.test }
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/webhooks_test
+
+volumes:
+  pgdata:
