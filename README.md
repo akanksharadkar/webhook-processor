@@ -61,7 +61,7 @@ POST /webhooks ──► api ──INSERT ... ON CONFLICT DO NOTHING──► ev
 * **Ordering is not guaranteed** (`ORDER BY next_run_at`, retries reorder). No per-customer ordering.
 * **Duplicate with a different payload is only logged**, not stored/visible in the UI.
 * **`processing` events whose lease expired but who the worker still completes** (before anyone reclaims) are accepted as success; I consider this correct, but it means a lease-expiry timestamp alone isn't proof the work didn't finish.
-* The ops page shows the latest 200 events, no pagination/filtering. Migrations are a single idempotent `CREATE IF NOT EXISTS` script, not versioned. No lockfiles committed (run `npm i` and commit them for reproducible builds). Worker SIGTERM shutdown waits for in-flight events, so `docker stop` on a long `slow:N` job may be killed after Docker's grace period and recovered by lease expiry.
+* The ops page shows the latest 200 events, no pagination/filtering. Migrations are a single idempotent `CREATE IF NOT EXISTS` script, not versioned. Lockfiles are committed, but the Dockerfiles run `npm install` and copy only `package.json`, so Docker builds do not use them (switching to `npm ci` would make builds reproducible). Worker SIGTERM shutdown waits for in-flight events, so `docker stop` on a long `slow:N` job may be killed after Docker's grace period and recovered by lease expiry.
 
 ## Decisions (where the brief was open)
 * **Postgres queue instead of Redis:** one system to run, and the "business row + state change" atomicity comes free. Trade-off: lower throughput ceiling and polling.
